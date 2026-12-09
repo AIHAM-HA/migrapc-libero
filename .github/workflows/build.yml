@@ -1,0 +1,98 @@
+# Compila MigraPC Libero con il csc.exe del .NET Framework 4.8 (nessun SDK, NuGet o MSBuild),
+# lancia i test e l'autotest delle schermate, poi carica dist\ come artifact.
+# La firma con SignPath e' PRONTA MA DISATTIVATA (job "sign", `if: false`): vedi i commenti in fondo.
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    outputs:
+      unsigned-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+    steps:
+      # Consiglio supply chain: fissare le action per SHA di commit invece del tag.
+      - uses: actions/checkout@v7
+
+      - name: Controlla che csc.exe (.NET Framework 4.x) ci sia
+        shell: powershell
+        run: |
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          if (-not (Test-Path -LiteralPath $csc)) {
+            Write-Error "ERRORE: csc.exe non trovato in '$csc'. Questo progetto si compila SOLO con il compilatore C# 5 del .NET Framework 4.8 (niente .NET SDK, NuGet o MSBuild). L'immagine del runner deve includere il .NET Framework 4.8."
+            exit 1
+          }
+          Write-Host "csc.exe trovato: $csc"
+
+      # build.ps1 compila, lancia i test (inclusa la copia reale salva/ripristina) e --autotest, poi crea dist\ (exe, zip, SHA256SUMS.txt).
+      # Se manca csc.exe o un test fallisce, esce con errore e il job fallisce.
+      - name: Compila, testa e crea dist
+        shell: powershell
+        run: .\build.ps1
+
+      - name: Carica solo l'exe non firmato (per la firma)
+        id: unsigned
+        uses: actions/upload-artifact@v7
+        with:
+          name: MigraPC-unsigned
+          path: dist/MigraPC.exe
+          if-no-files-found: error
+
+      - name: Carica dist
+        uses: actions/upload-artifact@v7
+        with:
+          name: MigraPC-dist
+          path: dist/*
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------------------------
+  # FIRMA CON SIGNPATH - DISATTIVATA (`if: false`).
+  # Per attivarla: 1) ottenere l'approvazione SignPath Foundation per il progetto; 2) aggiungere in SignPath il trusted build
+  # system "GitHub.com" e collegarlo al progetto; 3) salvare il token API come secret SIGNPATH_API_TOKEN; 4) sostituire i
+  # segnaposto <...> qui sotto; 5) togliere `if: false`. Dettagli: docs/ricerca-github-firma.md, sezione 4.
+  # In SignPath la configurazione dell'artifact deve avere come radice `zip-file` con dentro `pe-file` (upload-artifact crea uno zip).
+  # NON si specifica `connector-url`: si usa il valore predefinito dell'action (la doc di SignPath e action.yml non coincidono).
+  # La firma richiede l'approvazione manuale della release: il job resta in attesa fino a wait-for-completion-timeout-in-seconds.
+  # ---------------------------------------------------------------------------------------------
+  sign:
+    if: false
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Firma con SignPath
+        uses: signpath/github-action-submit-signing-request@v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: '<ORG_ID>'
+          project-slug: '<PROJECT_SLUG>'
+          signing-policy-slug: '<SIGNING_POLICY_SLUG>'
+          artifact-configuration-slug: '<ARTIFACT_CONFIGURATION_SLUG>'
+          github-artifact-id: ${{ needs.build.outputs.unsigned-artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+
+      - name: Verifica la firma e calcola SHA-256
+        shell: powershell
+        run: |
+          $sig = Get-AuthenticodeSignature signed\MigraPC.exe
+          $sig | Format-List Status, StatusMessage, SignerCertificate
+          if ($sig.Status -ne 'Valid') { Write-Error "Firma non valida: $($sig.Status)"; exit 1 }
+          (Get-FileHash signed\MigraPC.exe -Algorithm SHA256).Hash | Tee-Object signed\MigraPC.exe.sha256
+
+      - name: Carica l'exe firmato
+        uses: actions/upload-artifact@v7
+        with:
+          name: MigraPC-signed
+          path: signed/*
+          if-no-files-found: error

@@ -1,0 +1,10 @@
+bin/
+obj/
+dist/
+*.pfx
+*.log
+
+# file interni, non pubblici
+.claude/
+docs/squadra.md
+docs/ricerca-github-firma.md
