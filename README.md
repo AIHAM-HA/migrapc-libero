@@ -116,3 +116,7 @@ Il file `.github/workflows/build.yml`: su `windows-latest` controlla che ci sia 
 ## Licenza
 
 MIT, copyright (c) 2026 Aiham. Vedi `LICENSE`.
+
+## Firma del codice e privacy
+
+Vedi [CODE_SIGNING.md](CODE_SIGNING.md). Il programma non usa internet e non invia dati a nessuno.
